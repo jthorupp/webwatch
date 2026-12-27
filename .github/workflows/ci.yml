@@ -41,6 +41,14 @@ jobs:
       - name: Install Chromium for browser checks
         run: pnpm --filter @webwatch/browser-playwright exec playwright-core install --with-deps chromium
 
+      - name: Allow Chromium sandbox in AppArmor
+        run: |
+          browser="$(find "$HOME/.cache/ms-playwright" -type f -path '*/chrome-headless-shell-linux64/chrome-headless-shell' -print -quit)"
+          test -n "$browser"
+          printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile webwatch-chromium %s flags=(unconfined) {\n  userns,\n  include if exists <local/webwatch-chromium>\n}\n' "$browser" \
+            | sudo tee /etc/apparmor.d/webwatch-chromium >/dev/null
+          sudo apparmor_parser -r /etc/apparmor.d/webwatch-chromium
+
       - name: Lint
         run: pnpm lint
 

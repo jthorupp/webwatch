@@ -94,3 +94,23 @@ test("aborts a browser request that remains active at shutdown", { skip: !browse
   assert.equal(observation.complete, false);
   assert.ok(observation.incompleteReasons.includes("Browser network requests did not finish before shutdown."));
 });
+
+test("blocks workers before they can open a WebSocket", { skip: !browserInstalled }, async () => {
+  const html = Buffer.from(`<script>new Worker(URL.createObjectURL(new Blob(['new WebSocket("ws://127.0.0.1:9/")'])))</script>`);
+  let fetchCount = 0;
+  const provider = new PlaywrightBrowserProvider(async () => {
+    fetchCount += 1;
+    return {
+      statusCode: 200,
+      headers: { "content-type": "text/html; charset=utf-8" },
+      body: html.toString("utf8"),
+      bodyBytes: html,
+    };
+  });
+
+  const observation = await provider.observe("https://example.com/");
+
+  assert.equal(fetchCount, 1);
+  assert.equal(observation.complete, false);
+  assert.ok(observation.incompleteReasons.some((reason) => reason.includes("Worker, WebTransport, and WebRTC")));
+});
