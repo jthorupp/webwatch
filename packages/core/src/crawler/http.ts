@@ -9,6 +9,13 @@ const MAX_REDIRECTS = 5;
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 
+export interface HttpFetchOptions {
+  timeoutMs?: number;
+  maxResponseBytes?: number;
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+}
+
 export class ResponseSizeLimitError extends Error {
   constructor(readonly statusCode: number, maxResponseBytes: number) {
     super(`Response exceeded the ${maxResponseBytes} byte limit.`);
@@ -28,8 +35,9 @@ export class CrossOriginRedirectBlockedError extends Error {
 /** Fetch one HTTP response using the crawler's DNS validation and pinned connection. Redirects are returned to the caller. */
 export async function fetchHttpResponse(
   value: string,
-  options: { timeoutMs?: number; maxResponseBytes?: number } = {},
+  options: HttpFetchOptions = {},
 ): Promise<HttpResponse> {
+  if (options.signal?.aborted) throw new Error("Request aborted.");
   const timeoutMs = boundedInteger(options.timeoutMs ?? DEFAULT_TIMEOUT_MS, "timeoutMs", 1, 120_000);
   const maxResponseBytes = boundedInteger(
     options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
@@ -38,18 +46,23 @@ export async function fetchHttpResponse(
     10 * 1024 * 1024,
   );
   const url = normalizeCrawlUrl(value);
-  const addresses = await resolveAndValidate(url, { resolveHost: resolvePublicAddresses }, timeoutMs);
+  const addresses = await waitForRequest(
+    resolveAndValidate(url, { resolveHost: resolvePublicAddresses }, timeoutMs),
+    options.signal,
+  );
+  if (options.signal?.aborted) throw new Error("Request aborted.");
   const address = addresses[0];
   if (address === undefined) throw new Error("DNS lookup returned no public addresses.");
-  return requestOnce(url, address, undefined, timeoutMs, maxResponseBytes);
+  return requestOnce(url, address, undefined, timeoutMs, maxResponseBytes, options.headers, options.signal);
 }
 
 /** Internal network seam for resource-fetch regression tests. */
 export async function fetchHttpResponseWithNetwork(
   value: string,
-  options: { timeoutMs?: number; maxResponseBytes?: number },
+  options: HttpFetchOptions,
   network: CrawlerNetworkForTests,
 ): Promise<HttpResponse> {
+  if (options.signal?.aborted) throw new Error("Request aborted.");
   const timeoutMs = boundedInteger(options.timeoutMs ?? DEFAULT_TIMEOUT_MS, "timeoutMs", 1, 120_000);
   const maxResponseBytes = boundedInteger(
     options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
@@ -58,10 +71,11 @@ export async function fetchHttpResponseWithNetwork(
     10 * 1024 * 1024,
   );
   const url = normalizeCrawlUrl(value);
-  const addresses = await resolveAndValidate(url, network, timeoutMs);
+  const addresses = await waitForRequest(resolveAndValidate(url, network, timeoutMs), options.signal);
+  if (options.signal?.aborted) throw new Error("Request aborted.");
   const address = addresses[0];
   if (address === undefined) throw new Error("DNS lookup returned no public addresses.");
-  return requestOnce(url, address, network.lookup, timeoutMs, maxResponseBytes);
+  return requestOnce(url, address, network.lookup, timeoutMs, maxResponseBytes, options.headers, options.signal);
 }
 
 export async function loadPage(
@@ -105,6 +119,8 @@ function requestOnce(
   injectedLookup: LookupFunction | undefined,
   timeoutMs: number,
   maxResponseBytes: number,
+  headers: Record<string, string> = {},
+  signal?: AbortSignal,
 ): Promise<HttpResponse> {
   return new Promise((resolve, reject) => {
     const clientRequest = url.protocol === "https:" ? httpsRequest : httpRequest;
@@ -124,6 +140,7 @@ function requestOnce(
         accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
         "accept-encoding": "identity",
         "user-agent": "WebWatch/0.1 (+https://github.com/jthorupp/webwatch)",
+        ...headers,
       },
       lookup: injectedLookup ?? pinnedLookup(address),
     }, (response) => {
@@ -163,6 +180,12 @@ function requestOnce(
     const timeout = setTimeout(() => {
       request.destroy(new Error(`Request timed out after ${timeoutMs} ms.`));
     }, timeoutMs);
+    const abortRequest = (): void => {
+      request.destroy(new Error("Request aborted."));
+    };
+    if (signal?.aborted) abortRequest();
+    else signal?.addEventListener("abort", abortRequest, { once: true });
+    request.once("close", () => signal?.removeEventListener("abort", abortRequest));
     timeout.unref();
     request.on("error", (error) => finish(error));
     request.end();
@@ -178,4 +201,21 @@ function pinnedLookup(address: ResolvedAddress): LookupFunction {
 
 function isRedirect(statusCode: number): boolean {
   return statusCode === 301 || statusCode === 302 || statusCode === 303 || statusCode === 307 || statusCode === 308;
+}
+
+function waitForRequest<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal === undefined) return promise;
+  if (signal.aborted) return Promise.reject(new Error("Request aborted."));
+  return new Promise((resolve, reject) => {
+    const cleanup = (): void => signal.removeEventListener("abort", abort);
+    const abort = (): void => {
+      cleanup();
+      reject(new Error("Request aborted."));
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    promise.then(
+      (value) => { cleanup(); resolve(value); },
+      (error: unknown) => { cleanup(); reject(error); },
+    );
+  });
 }

@@ -38,3 +38,59 @@ test("marks blocked cross-origin navigation as incomplete", { skip: !browserInst
   assert.equal(observation.complete, false);
   assert.ok(observation.incompleteReasons.includes("Cross-origin browser navigation was blocked."));
 });
+
+test("does not follow a browser redirect response", { skip: !browserInstalled }, async () => {
+  let fetchCount = 0;
+  const provider = new PlaywrightBrowserProvider(async () => {
+    fetchCount += 1;
+    return {
+      statusCode: 302,
+      headers: { location: "https://other.example/" },
+      body: "",
+      bodyBytes: Buffer.alloc(0),
+    };
+  });
+
+  const observation = await provider.observe("https://example.com/");
+
+  assert.equal(fetchCount, 1);
+  assert.equal(observation.complete, false);
+  assert.ok(observation.incompleteReasons.some((reason) => reason.includes("redirect responses are blocked")));
+});
+
+test("preserves fragments in browser route URLs", { skip: !browserInstalled }, async () => {
+  const html = Buffer.from("<main>hash route</main>");
+  const provider = new PlaywrightBrowserProvider(async () => ({
+    statusCode: 200,
+    headers: { "content-type": "text/html; charset=utf-8" },
+    body: html.toString("utf8"),
+    bodyBytes: html,
+  }));
+
+  const observation = await provider.observe("https://example.com/#/dashboard");
+
+  assert.equal(observation.url, "https://example.com/#/dashboard");
+  assert.equal(observation.finalUrl, "https://example.com/#/dashboard");
+});
+
+test("aborts a browser request that remains active at shutdown", { skip: !browserInstalled }, async () => {
+  const html = Buffer.from("<img src='/pending.png'>");
+  const provider = new PlaywrightBrowserProvider(async (url, options) => {
+    if (url.endsWith("/pending.png")) {
+      return new Promise((_resolve, reject) => {
+        options.signal.addEventListener("abort", () => reject(new Error("request aborted")), { once: true });
+      });
+    }
+    return {
+      statusCode: 200,
+      headers: { "content-type": "text/html; charset=utf-8" },
+      body: html.toString("utf8"),
+      bodyBytes: html,
+    };
+  });
+
+  const observation = await provider.observe("https://example.com/", { settleMs: 0 });
+
+  assert.equal(observation.complete, false);
+  assert.ok(observation.incompleteReasons.includes("Browser network requests did not finish before shutdown."));
+});

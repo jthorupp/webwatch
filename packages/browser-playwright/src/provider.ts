@@ -2,18 +2,21 @@ import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { spawn } from "node:child_process";
-import { chromium, type BrowserContext, type Page, type Route } from "playwright-core";
+import { chromium, type Browser, type BrowserContext, type Route } from "playwright-core";
 import type { BrowserObservation, BrowserProvider, BrowserProviderOptions } from "@webwatch/core";
 import {
+  abortActiveBrowserRequests,
   createBrowserNetworkState,
   createSafeRequestHandler,
   type BrowserRoute,
 } from "./network.js";
+import { startBrowserEgressGuard } from "./egress-guard.js";
 
 const DEFAULT_NAVIGATION_TIMEOUT_MS = 15_000;
 const DEFAULT_SETTLE_MS = 500;
 const MAX_SETTLE_MS = 5_000;
 const MAX_RUNTIME_ERRORS = 100;
+const ROUTE_DRAIN_TIMEOUT_MS = 1_000;
 const require = createRequire(import.meta.url);
 
 export class PlaywrightBrowserProvider implements BrowserProvider {
@@ -32,42 +35,65 @@ export class PlaywrightBrowserProvider implements BrowserProvider {
       throw new Error("Chromium is not installed. Run `webwatch browser install`.");
     }
 
-    const browser = await chromium.launch({ headless: true });
+    // Playwright routing is the primary policy. The local deny-only proxy is a
+    // second boundary for browser traffic that bypasses routing (workers, etc.).
+    const egressGuard = await startBrowserEgressGuard();
+    let browser: Browser | undefined;
     let context: BrowserContext | undefined;
     let finalUrl: string | undefined;
     let statusCode: number | undefined;
     let navigationFailed = false;
+    const pendingRoutes = new Set<Promise<void>>();
     try {
-      context = await browser.newContext({ serviceWorkers: "block" });
-      const activePage = await context.newPage();
-      await activePage.exposeFunction("__webwatchReportBlockedFeature", (feature: string) => {
-        state.incompleteReasons.add(`${feature} is disabled by the browser safety policy.`);
+      browser = await chromium.launch({
+        headless: true,
+        chromiumSandbox: true,
+        proxy: { server: egressGuard.proxyServer, bypass: "<-loopback>" },
+        args: ["--disable-quic"],
       });
-      await context.addInitScript(`(() => {
+      context = await browser.newContext({ serviceWorkers: "block" });
+      const handleRequest = createSafeRequestHandler(url.origin, options, state, this.fetcher);
+      await context.route("**/*", (route) => {
+        const requestTask = handleRequest(asBrowserRoute(route));
+        pendingRoutes.add(requestTask);
+        void requestTask.finally(() => pendingRoutes.delete(requestTask));
+        return requestTask;
+      });
+      await context.routeWebSocket("**/*", (webSocket) => {
+        state.incompleteReasons.add("WebSocket connections are disabled by the browser safety policy.");
+        webSocket.close();
+      });
+
+      const activePage = await context.newPage();
+      await activePage.exposeFunction("__webwatchReportBlockedFeature", () => {
+        state.incompleteReasons.add("Worker, WebTransport, and WebRTC features are disabled by the browser safety policy.");
+      });
+      await activePage.addInitScript(`(() => {
         const report = globalThis.__webwatchReportBlockedFeature;
-        function blockedPeerConnection() {
-          void report?.("WebRTC");
+        function blockedFeature() {
+          void report?.();
           const error = new Error("This browser feature is disabled by WebWatch.");
           error.name = "WebWatchBlockedFeatureError";
           throw error;
         }
-        Object.defineProperty(globalThis, "RTCPeerConnection", { value: blockedPeerConnection });
-        Object.defineProperty(globalThis, "webkitRTCPeerConnection", { value: blockedPeerConnection });
+        for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "Worker", "SharedWorker", "WebTransport"]) {
+          try { Object.defineProperty(globalThis, name, { configurable: false, value: blockedFeature }); } catch {}
+        }
       })()`);
-
-      const handleRequest = createSafeRequestHandler(url.origin, options, state, this.fetcher);
-      await context.route("**/*", (route) => handleRequest(asBrowserRoute(route, activePage)));
-      context.routeWebSocket("**/*", (webSocket) => {
-        state.incompleteReasons.add("WebSocket connections are disabled by the browser safety policy.");
-        webSocket.close();
-      });
       context.on("page", (openedPage) => {
-        if (openedPage !== activePage) void openedPage.close().catch(() => undefined);
+        if (openedPage !== activePage) {
+          state.incompleteReasons.add("Popup pages are disabled by the browser safety policy.");
+          void openedPage.close().catch(() => undefined);
+        }
       });
       activePage.on("pageerror", (error) => {
         if (error.name === "WebWatchBlockedFeatureError") return;
         if (runtimeErrors.length < MAX_RUNTIME_ERRORS) {
-          runtimeErrors.push({ message: error.message });
+          const sourceUrl = normalizeReportedUrl(activePage.url());
+          runtimeErrors.push({
+            message: sanitizeRuntimeMessage(error.message),
+            ...(sourceUrl === undefined ? {} : { sourceUrl }),
+          });
         } else {
           state.incompleteReasons.add(`Browser runtime error limit reached (${MAX_RUNTIME_ERRORS}).`);
         }
@@ -75,7 +101,6 @@ export class PlaywrightBrowserProvider implements BrowserProvider {
 
       try {
         const response = await activePage.goto(url.href, { waitUntil: "domcontentloaded", timeout: timeoutMs });
-        finalUrl = normalizeReportedUrl(activePage.url());
         statusCode = response?.status();
         if (settleMs > 0) await activePage.waitForTimeout(settleMs);
       } catch (error) {
@@ -83,11 +108,14 @@ export class PlaywrightBrowserProvider implements BrowserProvider {
         state.incompleteReasons.add(error instanceof Error && error.name === "TimeoutError"
           ? `Browser navigation timed out after ${timeoutMs} ms.`
           : "Browser navigation did not complete.");
-        finalUrl = normalizeReportedUrl(activePage.url());
       }
+      finalUrl = normalizeReportedUrl(activePage.url());
+      await activePage.close().catch(() => undefined);
+      await drainRoutes(pendingRoutes, state);
     } finally {
       if (context !== undefined) await context.close().catch(() => undefined);
-      await browser.close().catch(() => undefined);
+      if (browser !== undefined) await browser.close().catch(() => undefined);
+      await egressGuard.close().catch(() => undefined);
     }
 
     return {
@@ -115,18 +143,20 @@ export async function installChromium(): Promise<void> {
   });
 }
 
-function asBrowserRoute(route: Route, page: Page): BrowserRoute {
+function asBrowserRoute(route: Route): BrowserRoute {
   const request = route.request();
   return {
     request: () => ({
       url: () => request.url(),
       method: () => request.method(),
+      headers: () => request.allHeaders(),
       isMainFrameNavigation: () => {
         if (!request.isNavigationRequest()) return false;
         try {
-          return request.frame() === page.mainFrame();
+          return request.frame().parentFrame() === null;
         } catch {
-          return false;
+          // A detached or unavailable frame must be treated conservatively.
+          return true;
         }
       },
     }),
@@ -148,18 +178,42 @@ function normalizeStartUrl(value: string): URL {
   if (url.username.length > 0 || url.password.length > 0) {
     throw new TypeError("Browser check URLs must not contain credentials.");
   }
-  url.hash = "";
   return url;
 }
 
 function normalizeReportedUrl(value: string): string | undefined {
   try {
-    const url = new URL(value);
-    url.hash = "";
-    return url.href;
+    return new URL(value).href;
   } catch {
     return undefined;
   }
+}
+
+function sanitizeRuntimeMessage(value: string): string {
+  let sanitized = "";
+  for (const character of value) {
+    const code = character.codePointAt(0) ?? 0;
+    sanitized += code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029
+      ? " "
+      : character;
+    if (sanitized.length >= 2_000) break;
+  }
+  return sanitized.slice(0, 2_000);
+}
+
+async function drainRoutes(pendingRoutes: Set<Promise<void>>, state: ReturnType<typeof createBrowserNetworkState>): Promise<void> {
+  if (pendingRoutes.size === 0) return;
+  const currentRoutes = [...pendingRoutes];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const completed = await Promise.race([
+    Promise.allSettled(currentRoutes).then(() => true),
+    new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), ROUTE_DRAIN_TIMEOUT_MS); }),
+  ]);
+  if (timer !== undefined) clearTimeout(timer);
+  if (completed) return;
+  state.incompleteReasons.add("Browser network requests did not finish before shutdown.");
+  abortActiveBrowserRequests(state);
+  await Promise.allSettled([...pendingRoutes]);
 }
 
 function boundedInteger(value: number, name: string, minimum: number, maximum: number): number {
@@ -175,7 +229,7 @@ function compareStrings(left: string, right: string): number {
 
 async function defaultFetcher(
   url: string,
-  options: { timeoutMs: number; maxResponseBytes: number },
+  options: { timeoutMs: number; maxResponseBytes: number; headers: Record<string, string>; signal: AbortSignal },
 ) {
   const { fetchHttpResponse } = await import("@webwatch/core");
   return fetchHttpResponse(url, options);

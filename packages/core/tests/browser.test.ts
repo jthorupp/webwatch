@@ -63,3 +63,22 @@ test("preserves browser coverage gaps without presenting them as clean", async (
   assert.deepEqual(result.incompleteReasons, ["Browser navigation timed out."]);
   assert.deepEqual(result.findings, []);
 });
+
+test("keeps finding IDs valid for runtime messages with unpaired surrogates", async () => {
+  const provider: BrowserProvider = {
+    id: "fixture-browser",
+    async observe(url) {
+      return {
+        url,
+        runtimeErrors: [{ message: "invalid \ud800 message" }],
+        complete: true,
+        incompleteReasons: [],
+      };
+    },
+  };
+
+  const result = await runBrowserChecks(provider, [runtimeErrorsCheck], "https://example.com/");
+
+  assert.equal(result.findings.length, 1);
+  assert.match(result.findings[0]?.id ?? "", /^browser-runtime-error:/);
+});

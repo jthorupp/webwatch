@@ -23,10 +23,13 @@ export async function runScanCommand(
   browserOperation?: BrowserScanOperation,
 ): Promise<0 | 1 | 2> {
   try {
-    let result = await scanOperation(url, options);
+    let browser: BrowserCheckExecutionResult | undefined;
     if (browserEnabled) {
       if (browserOperation === undefined) throw new Error("Browser checks are not configured.");
-      const browser = await browserOperation(url, { timeoutMs: options.timeoutMs });
+      browser = await browserOperation(url, { timeoutMs: options.timeoutMs });
+    }
+    let result = await scanOperation(url, options);
+    if (browser !== undefined) {
       result = {
         ...result,
         findings: [...result.findings, ...browser.findings].sort(compareFindings),

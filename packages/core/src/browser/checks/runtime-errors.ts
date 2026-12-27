@@ -11,7 +11,7 @@ export const runtimeErrorsCheck: BrowserCheck = {
     return errors.map((error) => {
       const url = error.sourceUrl ?? sourceUrl;
       return {
-        id: `browser-runtime-error:${encodeURIComponent(url)}:${encodeURIComponent(error.message)}`,
+        id: `browser-runtime-error:${encodeURIComponent(url)}:${encodeErrorMessage(error.message)}`,
         type: "browser-runtime-error",
         severity: "error",
         status: "failed",
@@ -22,3 +22,12 @@ export const runtimeErrorsCheck: BrowserCheck = {
     });
   },
 };
+
+function encodeErrorMessage(message: string): string {
+  try {
+    return encodeURIComponent(message);
+  } catch {
+    // encodeURIComponent throws on lone UTF-16 surrogates from page errors.
+    return encodeURIComponent(JSON.stringify(message));
+  }
+}
