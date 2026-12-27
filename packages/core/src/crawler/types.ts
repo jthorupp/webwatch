@@ -12,6 +12,7 @@ export interface CrawlPage {
   finalUrl?: string;
   statusCode?: number;
   contentType?: string;
+  errorCode?: "cross-origin-redirect-blocked";
   links: string[];
   internalLinks: string[];
   resources: Array<{ type: ResourceType; url: string }>;
@@ -27,6 +28,7 @@ export interface CrawlStats {
   externalLinksSkipped: number;
   duplicateLinksSkipped: number;
   linksTruncated: number;
+  resourcesTruncated: number;
   pagesTruncated: number;
   redirectsFollowed: number;
   durationMs: number;

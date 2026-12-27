@@ -4,13 +4,22 @@ export { crawl, isPublicIpAddress } from "./crawler.js";
 export type { CrawlOptions, CrawlPage, CrawlResult, CrawlStats } from "./crawler.js";
 export { scan } from "./scan.js";
 export type { ScanOptions, ScanResult } from "./scan.js";
-export type { Finding, FindingEvidence, FindingSeverity, FindingType } from "./finding.js";
+export type {
+  Finding,
+  FindingEvidence,
+  FindingSeverity,
+  FindingStatus,
+  FindingType,
+  LinkCheck,
+  LinkCheckReason,
+  LinkCheckStatus,
+} from "./finding.js";
 
 export type WebWatchCommand =
   | { name: "help" }
   | { name: "version" }
   | { name: "init" }
-  | { name: "scan"; url: string; maxPages?: number; concurrency?: number };
+  | { name: "scan"; url: string; maxPages?: number; concurrency?: number; format?: "json" };
 
 export type ParseResult =
   | { command: WebWatchCommand }
@@ -44,35 +53,52 @@ export function parseCommand(args: string[]): ParseResult {
   }
   if (first === "scan") {
     if (second === undefined) {
-      return { error: "Usage: webwatch scan <url> [--max-pages <number>] [--concurrency <number>]" };
+      return { error: scanUsage() };
     }
     if (!isValidHttpUrl(second)) {
       return { error: "Invalid URL. Use an absolute http:// or https:// URL without credentials." };
     }
     const command: Extract<WebWatchCommand, { name: "scan" }> = { name: "scan", url: second };
-    for (let index = 0; index < extra.length; index += 2) {
+    const seenOptions = new Set<string>();
+    for (let index = 0; index < extra.length; index += 1) {
       const option = extra[index];
+      if (option !== "--format" && option !== "--max-pages" && option !== "--concurrency") {
+        return { error: scanUsage() };
+      }
+      if (seenOptions.has(option)) return { error: `${option} may only be specified once.` };
+      seenOptions.add(option);
+
       const value = extra[index + 1];
-      if (value === undefined || (option !== "--max-pages" && option !== "--concurrency")) {
-        return { error: "Usage: webwatch scan <url> [--max-pages <number>] [--concurrency <number>]" };
+      if (value === undefined || value.startsWith("--")) {
+        return { error: option === "--format" ? "--format requires a value: json." : `${option} requires a value.` };
+      }
+
+      if (option === "--format") {
+        if (value !== "json") return { error: "--format only supports json." };
+        command.format = "json";
+        index += 1;
+        continue;
       }
       const number = Number(value);
       if (option === "--max-pages") {
-        if (command.maxPages !== undefined) return { error: "--max-pages may only be specified once." };
         if (!Number.isSafeInteger(number) || number < 1 || number > 1_000) {
           return { error: "--max-pages must be an integer from 1 to 1000." };
         }
         command.maxPages = number;
       } else {
-        if (command.concurrency !== undefined) return { error: "--concurrency may only be specified once." };
         if (!Number.isSafeInteger(number) || number < 1 || number > 32) {
           return { error: "--concurrency must be an integer from 1 to 32." };
         }
         command.concurrency = number;
       }
+      index += 1;
     }
     return { command };
   }
 
   return { error: `Unknown command: ${first}` };
+}
+
+function scanUsage(): string {
+  return "Usage: webwatch scan <url> [--max-pages <number>] [--concurrency <number>] [--format json]";
 }
