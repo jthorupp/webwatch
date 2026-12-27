@@ -14,6 +14,20 @@ Incomplete scans name the coverage gap: pages that failed to load (including tim
 
 CLI input, network, or runtime errors also exit with code `1`.
 
+## Browser runtime checks
+
+Browser checks are opt-in. Install the separate Chromium binary once, then add `--browser` to a scan:
+
+```sh
+webwatch browser install
+webwatch scan https://example.com --browser
+webwatch scan https://example.com --browser --format json
+```
+
+The first browser check reports uncaught JavaScript runtime errors on the starting URL. Its result includes the provider and selected check names. If browser navigation or a safety budget prevents full observation, the report marks browser checks incomplete and exits with code `2` unless a failed error-severity finding makes the exit code `1`.
+
+Browser traffic is routed through WebWatch's validated, pinned HTTP client. HTTP(S) subresources can use public cross-origin hosts; private destinations are rejected. Cross-origin top-level navigation, non-GET requests, WebSockets, and WebRTC are blocked. Browser checks also apply per-request timeouts, response-size, total-response, and request-count limits. Reaching a limit is reported as incomplete, never as a clean browser result. The initial adapter is headless Chromium; headed and remote execution backends remain future work.
+
 ## Link verification states
 
 The structured scan result includes `linkChecks`, with an explicit `status` for each checked internal link: `passed`, `failed`, or `unverified`. HTTP errors, timeouts, and network failures remain `failed`. If following a same-origin link would redirect to another origin, WebWatch blocks the redirect and reports the link as `unverified` with reason `cross-origin-redirect-blocked`; it does not follow that navigation or label it broken. Unverified results are warnings, not passes or confirmed failures. The human report shows passed, failed, and unverified link counts.
@@ -22,7 +36,7 @@ Findings also include a `status`. Confirmed issues are `failed` with error sever
 
 ## JSON output
 
-Pass `--format json` to write one pretty-printed JSON result to stdout. It contains the scan result fields (`startUrl`, `discoveredUrls`, `pages`, `stats`, `findings`, `linkChecks`, and `resourceChecksTruncated`) plus `completeness.isComplete` and typed reasons. Findings retain their severity, status, and evidence. Completeness reasons identify failed pages, pages left by the page limit, page links omitted by the URL limits, resource references omitted by per-page extraction limits, and resource targets not checked due to the scan-wide target limit. There are no human-readable status messages on stdout in JSON mode; runtime errors are written to stderr. Exit codes are the same as human-readable mode.
+Pass `--format json` to write one pretty-printed JSON result to stdout. It contains the scan result fields (`startUrl`, `discoveredUrls`, `pages`, `stats`, `findings`, `linkChecks`, and `resourceChecksTruncated`) plus `completeness.isComplete` and typed reasons. Findings retain their severity, status, and evidence. Completeness reasons identify failed pages, pages left by the page limit, page links omitted by the URL limits, resource references omitted by per-page extraction limits, and resource targets not checked due to the scan-wide target limit. There are no human-readable status messages on stdout in JSON mode; runtime errors are written to stderr. Exit codes are the same as human-readable mode. When `--browser` is used, JSON also contains a `browserChecks` object with `providerId`, selected `checks`, `complete`, and `incompleteReasons`.
 
 ```sh
 webwatch scan https://example.com --format json

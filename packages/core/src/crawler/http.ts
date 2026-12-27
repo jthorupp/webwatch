@@ -2,10 +2,12 @@ import type { LookupAddress, LookupOptions } from "node:dns";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import type { LookupFunction } from "node:net";
-import { normalizeCrawlUrl, resolveAndValidate } from "./url-safety.js";
+import { boundedInteger, normalizeCrawlUrl, resolveAndValidate, resolvePublicAddresses } from "./url-safety.js";
 import type { CrawlerNetworkForTests, HttpResponse, LoadedPage, ResolvedAddress } from "./types.js";
 
 const MAX_REDIRECTS = 5;
+const DEFAULT_TIMEOUT_MS = 10_000;
+const DEFAULT_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 
 export class ResponseSizeLimitError extends Error {
   constructor(readonly statusCode: number, maxResponseBytes: number) {
@@ -21,6 +23,45 @@ export class CrossOriginRedirectBlockedError extends Error {
     super(`Blocked cross-origin redirect to ${destinationOrigin}.`);
     this.name = "CrossOriginRedirectBlockedError";
   }
+}
+
+/** Fetch one HTTP response using the crawler's DNS validation and pinned connection. Redirects are returned to the caller. */
+export async function fetchHttpResponse(
+  value: string,
+  options: { timeoutMs?: number; maxResponseBytes?: number } = {},
+): Promise<HttpResponse> {
+  const timeoutMs = boundedInteger(options.timeoutMs ?? DEFAULT_TIMEOUT_MS, "timeoutMs", 1, 120_000);
+  const maxResponseBytes = boundedInteger(
+    options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
+    "maxResponseBytes",
+    1,
+    10 * 1024 * 1024,
+  );
+  const url = normalizeCrawlUrl(value);
+  const addresses = await resolveAndValidate(url, { resolveHost: resolvePublicAddresses }, timeoutMs);
+  const address = addresses[0];
+  if (address === undefined) throw new Error("DNS lookup returned no public addresses.");
+  return requestOnce(url, address, undefined, timeoutMs, maxResponseBytes);
+}
+
+/** Internal network seam for resource-fetch regression tests. */
+export async function fetchHttpResponseWithNetwork(
+  value: string,
+  options: { timeoutMs?: number; maxResponseBytes?: number },
+  network: CrawlerNetworkForTests,
+): Promise<HttpResponse> {
+  const timeoutMs = boundedInteger(options.timeoutMs ?? DEFAULT_TIMEOUT_MS, "timeoutMs", 1, 120_000);
+  const maxResponseBytes = boundedInteger(
+    options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
+    "maxResponseBytes",
+    1,
+    10 * 1024 * 1024,
+  );
+  const url = normalizeCrawlUrl(value);
+  const addresses = await resolveAndValidate(url, network, timeoutMs);
+  const address = addresses[0];
+  if (address === undefined) throw new Error("DNS lookup returned no public addresses.");
+  return requestOnce(url, address, network.lookup, timeoutMs, maxResponseBytes);
 }
 
 export async function loadPage(
@@ -88,7 +129,7 @@ function requestOnce(
     }, (response) => {
       const headers = response.headers as Record<string, string | string[] | undefined>;
       if (isRedirect(response.statusCode ?? 0)) {
-        finish(undefined, { statusCode: response.statusCode ?? 0, headers, body: "" });
+        finish(undefined, { statusCode: response.statusCode ?? 0, headers, body: "", bodyBytes: Buffer.alloc(0) });
         response.destroy();
         request.destroy();
         return;
@@ -108,10 +149,12 @@ function requestOnce(
         chunks.push(buffer);
       });
       response.on("end", () => {
+        const bodyBytes = Buffer.concat(chunks);
         finish(undefined, {
           statusCode: response.statusCode ?? 0,
           headers,
-          body: Buffer.concat(chunks).toString("utf8"),
+          body: bodyBytes.toString("utf8"),
+          bodyBytes,
         });
       });
       response.on("error", (error) => finish(error));

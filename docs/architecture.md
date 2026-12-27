@@ -8,14 +8,14 @@ Browser support is a capability layer, not a dependency of the crawler or the co
 
 - **Core contracts** define browser-neutral check inputs, capabilities, evidence, and findings.
 - **Browser checks** implement one check each, such as runtime error collection, navigation behavior, responsive rendering, or screenshot capture. A check declares the browser capabilities it needs and returns structured results.
-- **Browser providers** implement the browser-neutral session contract using an automation engine. Playwright with Chromium is the proposed first provider, not a permanent core dependency. Another provider or engine can be added if requirements change.
-- **Execution backends** decide where a provider runs. The first backend should launch locally for developer use and CI. The same check contract should allow a future worker backend to run on a container or a managed computer.
+- **Browser providers** implement the browser-neutral session contract using an automation engine. `packages/browser-playwright` is the first provider; the automation engine stays out of the core package so another provider or engine can be added if requirements change.
+- **Execution backends** decide where a provider runs. The current backend launches locally for developer use and CI. The same check contract can support a future worker backend on a container or managed computer.
 
-The core should schedule checks and aggregate findings without importing provider-specific types. Browser-specific configuration belongs to the provider or check that uses it. Shared settings such as timeouts, concurrency, and result limits belong at the execution boundary and should have conservative defaults.
+The core schedules selected checks through a browser-neutral provider contract and aggregates findings without importing provider-specific types. The first implementation adds `packages/browser-playwright`, which provides a headless Chromium adapter, and `runtime-errors`, an independently selected check. Browser-specific configuration belongs to the provider or check that uses it. Shared settings such as timeouts, concurrency, and result limits belong at the execution boundary and should have conservative defaults.
 
 ### Execution environments
 
-The initial target is a locally launched headless browser on supported developer operating systems and Linux CI. Browser binaries and their system dependencies should be installed separately from WebWatch's lightweight default install. A deployment can pin the browser provider and browser version for reproducible results.
+The initial target is a locally launched headless Chromium browser on supported developer operating systems and Linux CI. `webwatch browser install` installs the browser binary separately from WebWatch's lightweight default install. A deployment can pin the browser provider and browser version for reproducible results.
 
 The provider boundary should leave room for connecting to an externally managed browser process. A future hosted product could schedule work onto isolated workers, including regular computers with a headed browser, a particular OS, browser channel, fonts, display, or input devices. Those machines can improve fidelity for selected real-user scenarios, but they are a separate execution backend and do not belong in the open-source core by default.
 
@@ -23,7 +23,7 @@ The provider boundary should leave room for connecting to an externally managed 
 
 Browser navigation can trigger requests to scripts, images, frames, service workers, WebSockets, and other destinations. The existing HTTP client's URL and DNS protections do not automatically govern those browser requests.
 
-Before enabling browser checks for arbitrary targets, the browser backend must enforce destination policy for navigations and subrequests, revalidate redirects, apply timeouts and resource limits, and run with network-level egress restrictions. Browser request interception is useful for policy and evidence, but must not be treated as the only SSRF boundary. Browser workers should be isolated from credentials and internal networks.
+The current adapter intercepts HTTP requests and resolves each target through the existing public-address validator and pinned HTTP client. That applies to redirects because each redirect hop becomes another routed request. Public cross-origin HTTP(S) resources are allowed; top-level cross-origin navigation is blocked. Service workers, WebSockets, WebRTC, and non-GET traffic are disabled. Per-request timeouts, response-size, total-response, and request-count limits make blocked or truncated coverage explicit. Browser request interception is useful for policy and evidence, but must not be treated as the only SSRF boundary. Browser workers should be isolated from credentials and internal networks.
 
 ## Agentic-readiness checks
 
@@ -33,4 +33,4 @@ The future configuration may include request profiles for staging or other non-p
 
 ## Extension and test guidance
 
-When browser work begins, keep provider adapters in a dedicated package rather than adding the automation library to `packages/core`. Keep each check independently selectable and test the shared contracts against local fixture sites. Provider-specific tests should verify lifecycle, timeout, and cleanup behavior. Avoid creating a general plugin marketplace or remote orchestration system until there is a concrete second provider or execution backend to support.
+Keep provider adapters in a dedicated package rather than adding the automation library to `packages/core`. Keep each check independently selectable and test the shared contracts against local fixture sites. Provider-specific tests should verify lifecycle, timeout, and cleanup behavior. Avoid creating a general plugin marketplace or remote orchestration system until there is a concrete second provider or execution backend to support.

@@ -195,3 +195,80 @@ test("writes scan runtime errors to stderr without contaminating JSON stdout", a
   assert.deepEqual(stderr, ["Network unavailable."]);
   assert.equal(exitCode, 1);
 });
+
+test("merges browser findings and reports incomplete browser checks in human and JSON output", async () => {
+  const clean = createResult();
+  clean.findings = [];
+  clean.resourceChecksTruncated = false;
+  const browserFinding = {
+    id: "browser-runtime-error:https%3A%2F%2Fexample.com%2F:failure",
+    type: "browser-runtime-error" as const,
+    severity: "error" as const,
+    status: "failed" as const,
+    url: "https://example.com/",
+    message: "Uncaught JavaScript error: failure",
+    evidence: { sourceUrls: ["https://example.com/"], error: "failure" },
+  };
+  const browserResult = {
+    providerId: "fixture-browser",
+    checks: ["runtime-errors"],
+    findings: [browserFinding],
+    complete: false,
+    incompleteReasons: ["Browser navigation timed out after 15000 ms."],
+  };
+  const browserOperation = async () => browserResult;
+
+  const human: string[] = [];
+  const humanExitCode = await runScanCommand(
+    "https://example.com/", {}, undefined,
+    { stdout: (message) => human.push(message), stderr: () => {} },
+    async () => clean, true, browserOperation,
+  );
+  assert.match(human[0] ?? "", /Result: FINDINGS \(INCOMPLETE\)/);
+  assert.match(human[0] ?? "", /Browser checks: runtime-errors via fixture-browser \(incomplete\)/);
+  assert.match(human[0] ?? "", /Browser check: Browser navigation timed out/);
+  assert.equal(humanExitCode, 1);
+
+  const json: string[] = [];
+  const jsonExitCode = await runScanCommand(
+    "https://example.com/", {}, "json",
+    { stdout: (message) => json.push(message), stderr: () => {} },
+    async () => clean, true, browserOperation,
+  );
+  const parsed = JSON.parse(json[0] ?? "") as {
+    browserChecks: { complete: boolean; providerId: string };
+    completeness: { isComplete: boolean; reasons: Array<{ type: string }> };
+    findings: Array<{ type: string }>;
+  };
+  assert.deepEqual(parsed.browserChecks, {
+    providerId: "fixture-browser",
+    checks: ["runtime-errors"],
+    complete: false,
+    incompleteReasons: ["Browser navigation timed out after 15000 ms."],
+  });
+  assert.deepEqual(parsed.completeness, {
+    isComplete: false,
+    reasons: [{ type: "browser-checks-incomplete", reasons: ["Browser navigation timed out after 15000 ms."] }],
+  });
+  assert.deepEqual(parsed.findings.map((finding) => finding.type), ["browser-runtime-error"]);
+  assert.equal(jsonExitCode, 1);
+});
+
+test("incomplete browser checks without findings return exit code 2", async () => {
+  const clean = createResult();
+  clean.findings = [];
+  clean.resourceChecksTruncated = false;
+  const exitCode = await runScanCommand(
+    "https://example.com/", {}, "json", { stdout: () => {}, stderr: () => {} },
+    async () => clean,
+    true,
+    async () => ({
+      providerId: "fixture-browser",
+      checks: ["runtime-errors"],
+      findings: [],
+      complete: false,
+      incompleteReasons: ["Browser request limit reached (100)."],
+    }),
+  );
+  assert.equal(exitCode, 2);
+});

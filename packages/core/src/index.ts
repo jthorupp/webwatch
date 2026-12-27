@@ -4,6 +4,18 @@ export { crawl, isPublicIpAddress } from "./crawler.js";
 export type { CrawlOptions, CrawlPage, CrawlResult, CrawlStats } from "./crawler.js";
 export { scan } from "./scan.js";
 export type { ScanOptions, ScanResult } from "./scan.js";
+export { compareFindings } from "./scan.js";
+export { runBrowserChecks } from "./browser/run.js";
+export { runtimeErrorsCheck } from "./browser/checks/runtime-errors.js";
+export type {
+  BrowserCheck,
+  BrowserCheckExecutionResult,
+  BrowserObservation,
+  BrowserProvider,
+  BrowserProviderOptions,
+} from "./browser/types.js";
+export { fetchHttpResponse } from "./crawler/http.js";
+export type { HttpResponse } from "./crawler/types.js";
 export type {
   Finding,
   FindingEvidence,
@@ -19,7 +31,8 @@ export type WebWatchCommand =
   | { name: "help" }
   | { name: "version" }
   | { name: "init" }
-  | { name: "scan"; url: string; maxPages?: number; concurrency?: number; format?: "json" };
+  | { name: "browser-install" }
+  | { name: "scan"; url: string; maxPages?: number; concurrency?: number; format?: "json"; browser?: boolean };
 
 export type ParseResult =
   | { command: WebWatchCommand }
@@ -51,6 +64,11 @@ export function parseCommand(args: string[]): ParseResult {
       ? { command: { name: "init" } }
       : { error: "init does not accept arguments." };
   }
+  if (first === "browser") {
+    return second === "install" && extra.length === 0
+      ? { command: { name: "browser-install" } }
+      : { error: "Usage: webwatch browser install" };
+  }
   if (first === "scan") {
     if (second === undefined) {
       return { error: scanUsage() };
@@ -62,11 +80,16 @@ export function parseCommand(args: string[]): ParseResult {
     const seenOptions = new Set<string>();
     for (let index = 0; index < extra.length; index += 1) {
       const option = extra[index];
-      if (option !== "--format" && option !== "--max-pages" && option !== "--concurrency") {
+      if (option !== "--format" && option !== "--max-pages" && option !== "--concurrency" && option !== "--browser") {
         return { error: scanUsage() };
       }
       if (seenOptions.has(option)) return { error: `${option} may only be specified once.` };
       seenOptions.add(option);
+
+      if (option === "--browser") {
+        command.browser = true;
+        continue;
+      }
 
       const value = extra[index + 1];
       if (value === undefined || value.startsWith("--")) {
@@ -100,5 +123,5 @@ export function parseCommand(args: string[]): ParseResult {
 }
 
 function scanUsage(): string {
-  return "Usage: webwatch scan <url> [--max-pages <number>] [--concurrency <number>] [--format json]";
+  return "Usage: webwatch scan <url> [--max-pages <number>] [--concurrency <number>] [--format json] [--browser]";
 }

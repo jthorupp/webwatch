@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import test from "node:test";
+import { chromium } from "playwright-core";
+import { runBrowserChecks, runtimeErrorsCheck } from "@webwatch/core";
+import { PlaywrightBrowserProvider } from "../src/provider.js";
+
+const browserInstalled = existsSync(chromium.executablePath());
+
+test("renders a page and reports uncaught JavaScript errors", { skip: !browserInstalled }, async () => {
+  const html = Buffer.from("<script>throw new Error('fixture runtime failure')</script>");
+  const provider = new PlaywrightBrowserProvider(async () => ({
+    statusCode: 200,
+    headers: { "content-type": "text/html; charset=utf-8" },
+    body: html.toString("utf8"),
+    bodyBytes: html,
+  }));
+
+  const result = await runBrowserChecks(provider, [runtimeErrorsCheck], "https://example.com/");
+
+  assert.equal(result.complete, true);
+  assert.equal(result.providerId, "playwright-chromium");
+  assert.equal(result.findings.length, 1);
+  assert.match(result.findings[0]?.message ?? "", /fixture runtime failure/);
+});
+
+test("marks blocked cross-origin navigation as incomplete", { skip: !browserInstalled }, async () => {
+  const html = Buffer.from("<script>location.href='https://other.example/redirected'</script>");
+  const provider = new PlaywrightBrowserProvider(async () => ({
+    statusCode: 200,
+    headers: { "content-type": "text/html; charset=utf-8" },
+    body: html.toString("utf8"),
+    bodyBytes: html,
+  }));
+
+  const observation = await provider.observe("https://example.com/");
+
+  assert.equal(observation.complete, false);
+  assert.ok(observation.incompleteReasons.includes("Cross-origin browser navigation was blocked."));
+});

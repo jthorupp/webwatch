@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@webwatch/browser-playwright": "workspace:*",
     "@webwatch/core": "workspace:*"
   },
   "devDependencies": {

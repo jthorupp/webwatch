@@ -28,9 +28,19 @@ test("parses init and scan commands", () => {
   });
 });
 
+test("parses opt-in browser checks and browser installation", () => {
+  assert.deepEqual(parseCommand(["scan", "https://example.com", "--browser", "--format", "json"]), {
+    command: { name: "scan", url: "https://example.com", browser: true, format: "json" },
+  });
+  assert.deepEqual(parseCommand(["browser", "install"]), { command: { name: "browser-install" } });
+  assert.deepEqual(parseCommand(["scan", "https://example.com", "--browser", "--browser"]), {
+    error: "--browser may only be specified once.",
+  });
+});
+
 test("rejects malformed commands and invalid scan URLs", () => {
   assert.deepEqual(parseCommand(["scan"]), {
-    error: "Usage: webwatch scan <url> [--max-pages <number>] [--concurrency <number>] [--format json]",
+    error: "Usage: webwatch scan <url> [--max-pages <number>] [--concurrency <number>] [--format json] [--browser]",
   });
   assert.deepEqual(parseCommand(["scan", "file:///tmp/page"]), {
     error: "Invalid URL. Use an absolute http:// or https:// URL without credentials.",
@@ -70,10 +80,10 @@ test("rejects malformed commands and invalid scan URLs", () => {
   });
   assert.deepEqual(parseCommand(["unknown"]), { error: "Unknown command: unknown" });
   assert.deepEqual(parseCommand(["scan", "https://example.com", "--unknown"]), {
-    error: "Usage: webwatch scan <url> [--max-pages <number>] [--concurrency <number>] [--format json]",
+    error: "Usage: webwatch scan <url> [--max-pages <number>] [--concurrency <number>] [--format json] [--browser]",
   });
   assert.deepEqual(parseCommand(["scan", "https://example.com", "--unknown", "value"]), {
-    error: "Usage: webwatch scan <url> [--max-pages <number>] [--concurrency <number>] [--format json]",
+    error: "Usage: webwatch scan <url> [--max-pages <number>] [--concurrency <number>] [--format json] [--browser]",
   });
 });
 
@@ -83,4 +93,3 @@ test("accepts only absolute HTTP and HTTPS URLs", () => {
   assert.equal(isValidHttpUrl("example.com"), false);
   assert.equal(isValidHttpUrl("javascript:alert(1)"), false);
 });
-

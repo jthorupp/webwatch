@@ -5,7 +5,8 @@ export function isScanIncomplete(result: ScanResult): boolean {
     result.resourceChecksTruncated ||
     result.stats.linksTruncated > 0 ||
     result.stats.resourcesTruncated > 0 ||
-    result.stats.pagesTruncated > 0;
+    result.stats.pagesTruncated > 0 ||
+    result.browserChecks?.complete === false;
 }
 
 export function getScanExitCode(result: ScanResult): 0 | 1 | 2 {
@@ -19,6 +20,7 @@ export type CompletenessReason =
   | { type: "pages-truncated"; count: number }
   | { type: "links-truncated"; count: number }
   | { type: "resources-truncated"; count: number }
+  | { type: "browser-checks-incomplete"; reasons: string[] }
   | { type: "resource-checks-truncated" };
 
 type JsonScanPage = Pick<CrawlPage, "url" | "links" | "internalLinks" | "resources"> &
@@ -55,6 +57,12 @@ export interface JsonScanResult {
   findings: JsonFinding[];
   linkChecks: JsonLinkCheck[];
   resourceChecksTruncated: boolean;
+  browserChecks?: {
+    providerId: string;
+    checks: string[];
+    complete: boolean;
+    incompleteReasons: string[];
+  };
   completeness: {
     isComplete: boolean;
     reasons: CompletenessReason[];
@@ -68,6 +76,9 @@ export function formatScanJson(result: ScanResult): string {
   if (result.stats.linksTruncated > 0) reasons.push({ type: "links-truncated", count: result.stats.linksTruncated });
   if (result.stats.resourcesTruncated > 0) {
     reasons.push({ type: "resources-truncated", count: result.stats.resourcesTruncated });
+  }
+  if (result.browserChecks?.complete === false) {
+    reasons.push({ type: "browser-checks-incomplete", reasons: [...result.browserChecks.incompleteReasons] });
   }
   if (result.resourceChecksTruncated) reasons.push({ type: "resource-checks-truncated" });
 
@@ -122,6 +133,14 @@ export function formatScanJson(result: ScanResult): string {
       ...(check.error === undefined ? {} : { error: check.error }),
     })),
     resourceChecksTruncated: result.resourceChecksTruncated,
+    ...(result.browserChecks === undefined ? {} : {
+      browserChecks: {
+        providerId: result.browserChecks.providerId,
+        checks: [...result.browserChecks.checks],
+        complete: result.browserChecks.complete,
+        incompleteReasons: [...result.browserChecks.incompleteReasons],
+      },
+    }),
     completeness: { isComplete: reasons.length === 0, reasons },
   };
   return JSON.stringify(structuredResult, null, 2);
@@ -146,6 +165,12 @@ export function formatScanReport(result: ScanResult): string {
     `Redirects followed: ${result.stats.redirectsFollowed}`,
     `Findings: ${result.findings.length}`,
   ];
+  if (result.browserChecks !== undefined) {
+    lines.push(
+      `Browser checks: ${result.browserChecks.checks.join(", ")} via ${result.browserChecks.providerId} ` +
+      `(${result.browserChecks.complete ? "complete" : "incomplete"})`,
+    );
+  }
 
   if (incomplete) {
     lines.push("Completeness:");
@@ -163,6 +188,9 @@ export function formatScanReport(result: ScanResult): string {
     }
     if (result.resourceChecksTruncated) {
       lines.push("- Resource checks reached their safety limit; some targets were not checked.");
+    }
+    if (result.browserChecks?.complete === false) {
+      for (const reason of result.browserChecks.incompleteReasons) lines.push(`- Browser check: ${reason}`);
     }
   }
 
