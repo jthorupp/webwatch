@@ -114,3 +114,18 @@ test("blocks workers before they can open a WebSocket", { skip: !browserInstalle
   assert.equal(observation.complete, false);
   assert.ok(observation.incompleteReasons.some((reason) => reason.includes("Worker, WebTransport, and WebRTC")));
 });
+
+test("marks popup pages incomplete and closes them", { skip: !browserInstalled }, async () => {
+  const html = Buffer.from("<script>window.open('about:blank')</script>");
+  const provider = new PlaywrightBrowserProvider(async () => ({
+    statusCode: 200,
+    headers: { "content-type": "text/html; charset=utf-8" },
+    body: html.toString("utf8"),
+    bodyBytes: html,
+  }));
+
+  const observation = await provider.observe("https://example.com/");
+
+  assert.equal(observation.complete, false);
+  assert.ok(observation.incompleteReasons.includes("Popup pages are disabled by the browser safety policy."));
+});

@@ -52,6 +52,21 @@ export class PlaywrightBrowserProvider implements BrowserProvider {
         args: ["--disable-quic"],
       });
       context = await browser.newContext({ serviceWorkers: "block" });
+      await context.exposeFunction("__webwatchReportBlockedFeature", () => {
+        state.incompleteReasons.add("Worker, WebTransport, and WebRTC features are disabled by the browser safety policy.");
+      });
+      await context.addInitScript(`(() => {
+        const report = globalThis.__webwatchReportBlockedFeature;
+        function blockedFeature() {
+          void report?.();
+          const error = new Error("This browser feature is disabled by WebWatch.");
+          error.name = "WebWatchBlockedFeatureError";
+          throw error;
+        }
+        for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "Worker", "SharedWorker", "WebTransport"]) {
+          try { Object.defineProperty(globalThis, name, { configurable: false, value: blockedFeature }); } catch {}
+        }
+      })()`);
       const handleRequest = createSafeRequestHandler(url.origin, options, state, this.fetcher);
       await context.route("**/*", (route) => {
         const requestTask = handleRequest(asBrowserRoute(route));
@@ -65,21 +80,6 @@ export class PlaywrightBrowserProvider implements BrowserProvider {
       });
 
       const activePage = await context.newPage();
-      await activePage.exposeFunction("__webwatchReportBlockedFeature", () => {
-        state.incompleteReasons.add("Worker, WebTransport, and WebRTC features are disabled by the browser safety policy.");
-      });
-      await activePage.addInitScript(`(() => {
-        const report = globalThis.__webwatchReportBlockedFeature;
-        function blockedFeature() {
-          void report?.();
-          const error = new Error("This browser feature is disabled by WebWatch.");
-          error.name = "WebWatchBlockedFeatureError";
-          throw error;
-        }
-        for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "Worker", "SharedWorker", "WebTransport"]) {
-          try { Object.defineProperty(globalThis, name, { configurable: false, value: blockedFeature }); } catch {}
-        }
-      })()`);
       context.on("page", (openedPage) => {
         if (openedPage !== activePage) {
           state.incompleteReasons.add("Popup pages are disabled by the browser safety policy.");

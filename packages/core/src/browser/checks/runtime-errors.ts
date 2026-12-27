@@ -17,7 +17,7 @@ export const runtimeErrorsCheck: BrowserCheck = {
         status: "failed",
         url,
         message: `Uncaught JavaScript error: ${error.message}`,
-        evidence: { sourceUrls: [sourceUrl], error: error.message },
+        evidence: { sourceUrls: [url], error: error.message },
       };
     });
   },
