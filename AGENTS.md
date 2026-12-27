@@ -131,6 +131,10 @@ Include a `BREAKING CHANGE:` footer when additional explanation is required.
 - Explain important architectural decisions.
 - Summarize changed files, tests and potential risks after implementation.
 
+## Workflow Skills
+
+Use the matching skill in `.agents/skills/` when a task fits its trigger. For PR reviews involving URLs, HTTP, DNS, browser execution, subprocesses, or untrusted content, use both `review-pr` and `security-review-pr`. Keep review findings evidence-based and report checks only when they were run.
+
 ## Product Direction
 
 WebWatch should evolve into a reliable web quality platform.
