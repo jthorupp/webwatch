@@ -20,7 +20,7 @@ test("renders a page and reports uncaught JavaScript errors", { skip: !browserIn
 
   assert.equal(result.complete, true);
   assert.equal(result.providerId, "playwright-chromium");
-  assert.equal(result.findings.length, 1);
+  assert.equal(result.findings.length, 1, JSON.stringify(result.findings));
   assert.match(result.findings[0]?.message ?? "", /fixture runtime failure/);
 });
 

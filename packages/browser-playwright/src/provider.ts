@@ -43,23 +43,17 @@ export class PlaywrightBrowserProvider implements BrowserProvider {
       await activePage.exposeFunction("__webwatchReportBlockedFeature", (feature: string) => {
         state.incompleteReasons.add(`${feature} is disabled by the browser safety policy.`);
       });
-      await context.addInitScript(() => {
-        const report = (globalThis as typeof globalThis & {
-          __webwatchReportBlockedFeature?: (feature: string) => Promise<void>;
-        }).__webwatchReportBlockedFeature;
-        class WebWatchBlockedFeatureError extends Error {
-          constructor() {
-            super("This browser feature is disabled by WebWatch.");
-            this.name = "WebWatchBlockedFeatureError";
-          }
-        }
-        const blockedPeerConnection = function (): never {
+      await context.addInitScript(`(() => {
+        const report = globalThis.__webwatchReportBlockedFeature;
+        function blockedPeerConnection() {
           void report?.("WebRTC");
-          throw new WebWatchBlockedFeatureError();
-        };
+          const error = new Error("This browser feature is disabled by WebWatch.");
+          error.name = "WebWatchBlockedFeatureError";
+          throw error;
+        }
         Object.defineProperty(globalThis, "RTCPeerConnection", { value: blockedPeerConnection });
         Object.defineProperty(globalThis, "webkitRTCPeerConnection", { value: blockedPeerConnection });
-      });
+      })()`);
 
       const handleRequest = createSafeRequestHandler(url.origin, options, state, this.fetcher);
       await context.route("**/*", (route) => handleRequest(asBrowserRoute(route, activePage)));
