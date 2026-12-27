@@ -19,6 +19,12 @@ export interface ScanResult extends CrawlResult {
   findings: Finding[];
   linkChecks: LinkCheck[];
   resourceChecksTruncated: boolean;
+  browserChecks?: {
+    providerId: string;
+    checks: string[];
+    complete: boolean;
+    incompleteReasons: string[];
+  };
 }
 
 interface TargetUse {

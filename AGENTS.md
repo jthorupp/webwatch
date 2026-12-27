@@ -133,7 +133,11 @@ Include a `BREAKING CHANGE:` footer when additional explanation is required.
 
 ## Workflow Skills
 
-Use the matching skill in `.agents/skills/` when a task fits its trigger. For PR reviews involving URLs, HTTP, DNS, browser execution, subprocesses, or untrusted content, use both `review-pr` and `security-review-pr`. Keep review findings evidence-based and report checks only when they were run.
+Before starting work, read the matching skill in `.agents/skills/`. For implementation tasks, use `implement-change`; for PR reviews, use `review-pr`; and for work involving URLs, HTTP, DNS, browser execution, subprocesses, credentials, or untrusted content, also use `security-review-pr`. Load other skills when their documented trigger applies.
+
+Before creating any commit, confirm that the applicable skill workflow was followed, run `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build`, and review the complete diff. Fix failures before committing. If a required check cannot run, explain why and do not commit unless the user explicitly authorizes proceeding without it.
+
+Keep review findings evidence-based. Report checks only when they were actually run, and distinguish skipped tests from passing tests.
 
 ## Product Direction
 

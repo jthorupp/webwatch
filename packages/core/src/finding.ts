@@ -4,6 +4,7 @@ export type FindingType =
   | "broken-image"
   | "failed-stylesheet"
   | "failed-script"
+  | "browser-runtime-error"
   | "http-error";
 
 export type FindingSeverity = "error" | "warning";

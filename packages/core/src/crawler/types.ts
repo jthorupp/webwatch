@@ -56,6 +56,7 @@ export interface HttpResponse {
   statusCode: number;
   headers: Record<string, string | string[] | undefined>;
   body: string;
+  bodyBytes: Buffer;
 }
 
 export interface LoadedPage extends HttpResponse {
